@@ -1,0 +1,244 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Private Chat</title>
+
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#0088cc">
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+
+<style>
+*{box-sizing:border-box}
+body{
+  margin:0;
+  font-family:-apple-system,BlinkMacSystemFont,system-ui;
+  background:#0e1621;
+  color:#fff;
+  height:100vh;
+  display:flex;
+  flex-direction:column;
+}
+header{
+  background:#0088cc;
+  padding:12px;
+  text-align:center;
+  font-weight:600;
+}
+#pinScreen,#chatScreen{
+  flex:1;
+  display:flex;
+  flex-direction:column;
+  align-items:center;
+  justify-content:center;
+}
+#chatScreen{display:none}
+#pinScreen input{
+  font-size:22px;
+  padding:12px;
+  width:160px;
+  text-align:center;
+  border-radius:14px;
+  border:none;
+  letter-spacing:6px;
+}
+#pinBtn{
+  margin-top:18px;
+  width:64px;
+  height:64px;
+  border-radius:50%;
+  border:none;
+  font-size:28px;
+  background:#0088cc;
+  color:#fff;
+}
+#messages{
+  flex:1;
+  width:100%;
+  padding:12px;
+  overflow-y:auto;
+}
+.msg{
+  max-width:75%;
+  padding:10px 14px;
+  margin-bottom:8px;
+  border-radius:18px;
+  word-wrap:break-word;
+}
+.me{align-self:flex-end;background:#0088cc}
+.other{align-self:flex-start;background:#2b5278}
+video.circle{
+  width:160px;
+  height:160px;
+  border-radius:50%;
+  object-fit:cover;
+}
+footer{
+  display:flex;
+  gap:8px;
+  padding:10px;
+  background:#17212b;
+}
+footer input{
+  flex:1;
+  padding:10px;
+  border-radius:18px;
+  border:none;
+}
+footer button{
+  width:44px;
+  height:44px;
+  border-radius:50%;
+  border:none;
+  background:#0088cc;
+  color:#fff;
+  font-size:18px;
+}
+</style>
+</head>
+
+<body>
+<header>Private Chat</header>
+
+<div id="pinScreen">
+  <h3>Введите PIN</h3>
+  <input id="pinInput" type="password" maxlength="4" inputmode="numeric">
+  <button id="pinBtn">→</button>
+</div>
+
+<div id="chatScreen">
+  <div id="messages"></div>
+  <footer>
+    <button id="recordBtn">🎤</button>
+    <button id="videoBtn">⭕</button>
+    <input id="textInput" placeholder="Сообщение">
+    <button id="sendBtn">➤</button>
+  </footer>
+</div>
+
+<script>
+/* ========= CONFIG ========= */
+const PIN = "0412";
+const SUPABASE_URL = "https://zgyyebndcicgmrqrkvpy.supabase.co";
+const SUPABASE_KEY = "sb_publishable_RRGPm1-pgQflLNOxvdYV0g_HvE74ccT";
+
+/* ========= INIT ========= */
+const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+const uid = localStorage.getItem("uid") || crypto.randomUUID();
+localStorage.setItem("uid", uid);
+
+/* ========= PIN ========= */
+const pinBtn = document.getElementById("pinBtn");
+pinBtn.addEventListener("click", ()=>{
+  if(document.getElementById("pinInput").value === PIN){
+    document.getElementById("pinScreen").style.display="none";
+    document.getElementById("chatScreen").style.display="flex";
+    loadMessages();
+    subscribe();
+  }else{
+    alert("Неверный PIN");
+    document.getElementById("pinInput").value="";
+  }
+});
+
+/* ========= MESSAGES ========= */
+const messagesEl = document.getElementById("messages");
+
+function render(m){
+  const d=document.createElement("div");
+  d.className="msg "+(m.uid===uid?"me":"other");
+  if(m.type==="text"){
+    d.textContent=m.content;
+  }
+  if(m.type==="audio"){
+    const a=document.createElement("audio");
+    a.controls=true;
+    a.src=m.content;
+    d.appendChild(a);
+  }
+  if(m.type==="video"){
+    const v=document.createElement("video");
+    v.src=m.content;
+    v.controls=true;
+    v.className="circle";
+    d.appendChild(v);
+  }
+  messagesEl.appendChild(d);
+  messagesEl.scrollTop=messagesEl.scrollHeight;
+}
+
+async function loadMessages(){
+  const {data}=await sb.from("messages").select("*").order("created_at");
+  data?.forEach(render);
+}
+
+function subscribe(){
+  sb.channel("msgs")
+    .on("postgres_changes",{event:"INSERT",schema:"public",table:"messages"},payload=>{
+      render(payload.new);
+    }).subscribe();
+}
+
+async function sendMessage(type,content){
+  await sb.from("messages").insert({uid,type,content});
+}
+
+/* ========= TEXT ========= */
+document.getElementById("sendBtn").onclick=()=>{
+  const t=document.getElementById("textInput");
+  if(!t.value.trim())return;
+  sendMessage("text",t.value.trim());
+  t.value="";
+};
+
+/* ========= AUDIO ========= */
+let audioRec, audioChunks=[];
+document.getElementById("recordBtn").onclick=async()=>{
+  if(!audioRec){
+    const stream=await navigator.mediaDevices.getUserMedia({audio:true});
+    audioRec=new MediaRecorder(stream);
+    audioChunks=[];
+    audioRec.ondataavailable=e=>audioChunks.push(e.data);
+    audioRec.onstop=async()=>{
+      const blob=new Blob(audioChunks,{type:"audio/webm"});
+      const url=URL.createObjectURL(blob);
+      sendMessage("audio",url);
+      audioRec=null;
+    };
+    audioRec.start();
+    alert("Запись голосового...");
+  }else{
+    audioRec.stop();
+  }
+};
+
+/* ========= VIDEO CIRCLE ========= */
+let videoRec, videoChunks=[];
+document.getElementById("videoBtn").onclick=async()=>{
+  if(!videoRec){
+    const stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:"user"},audio:true});
+    videoRec=new MediaRecorder(stream);
+    videoChunks=[];
+    videoRec.ondataavailable=e=>videoChunks.push(e.data);
+    videoRec.onstop=()=>{
+      const blob=new Blob(videoChunks,{type:"video/webm"});
+      const url=URL.createObjectURL(blob);
+      sendMessage("video",url);
+      videoRec=null;
+    };
+    videoRec.start();
+    alert("Запись видеокружка...");
+  }else{
+    videoRec.stop();
+  }
+};
+
+/* ========= PWA ========= */
+if("serviceWorker" in navigator){
+  navigator.serviceWorker.register("sw.js");
+}
+</script>
+</body>
+</html>
